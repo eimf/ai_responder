@@ -130,6 +130,9 @@ class SettingsDialog(QDialog):
 
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(save_btn)
+        support = QLabel('<a href="mailto:support@jot.rocks?subject=%5BAI%20Responder%5D%20App%20support">Email app support</a>')
+        support.setOpenExternalLinks(True)
+        main_layout.addWidget(support)
         main_layout.addLayout(btn_row)
 
     def _azure_tab(self) -> QWidget:
