@@ -23,7 +23,7 @@ from modules.settings_dialog import SettingsDialog
 from modules.tray_icon import TrayIcon
 from modules.context_manager import ContextManager
 from modules.text_extractor import ExtractedContext
-from modules.ai_engine import generate_suggestion
+from modules.ai_engine import SuggestionError, generate_suggestion
 
 # Set up logging to console so we can see what's happening
 logging.basicConfig(
@@ -111,6 +111,8 @@ class _ContextWorker(QThread):
             suggestion = generate_suggestion(context_text, self.mode, self.settings)
             self.result_ready.emit(context_text, suggestion)
 
+        except SuggestionError as e:
+            self.error_occurred.emit(str(e))
         except Exception as e:
             tb = traceback.format_exc()
             log.error(f"Worker exception:\n{tb}")

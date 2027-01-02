@@ -52,6 +52,10 @@ _SYSTEM_PROMPTS = {
 # Client creation
 # ---------------------------------------------------------------------------
 
+class SuggestionError(RuntimeError):
+    """A generation failure to display in the panel's error state."""
+
+
 def _create_client(settings):
     """
     Create an OpenAI client based on the configured provider.
@@ -60,7 +64,7 @@ def _create_client(settings):
     try:
         from openai import OpenAI, AzureOpenAI
     except ImportError:
-        raise RuntimeError(
+        raise SuggestionError(
             "The 'openai' package is not installed.\n"
             "Run: pip install openai"
         )
@@ -74,7 +78,7 @@ def _create_client(settings):
         api_version = settings.get("azure_api_version", "2024-02-01").strip()
 
         if not endpoint or not api_key or not deployment:
-            raise RuntimeError(
+            raise SuggestionError(
                 "Azure OpenAI credentials not configured.\n"
                 "Right-click the tray icon → Settings → Azure OpenAI tab."
             )
@@ -92,7 +96,7 @@ def _create_client(settings):
         base_url = settings.get("openai_base_url", "").strip() or None
 
         if not api_key:
-            raise RuntimeError(
+            raise SuggestionError(
                 "OpenAI API key not configured.\n"
                 "Right-click the tray icon → Settings → OpenAI / Custom tab."
             )
@@ -118,10 +122,13 @@ def generate_suggestion(context_text: str, mode: str, settings) -> str:
         settings: SettingsManager instance with API credentials.
 
     Returns:
-        The suggested reply text, or an error message string.
+        The final reply text.
+
+    Raises:
+        SuggestionError: No usable reply could be generated.
     """
     if not context_text or not context_text.strip():
-        return "No context available to generate a suggestion."
+        raise SuggestionError("No context available to generate a suggestion.")
 
     system_prompt = _SYSTEM_PROMPTS.get(mode, _SYSTEM_PROMPTS["teams"])
 
@@ -140,36 +147,24 @@ def generate_suggestion(context_text: str, mode: str, settings) -> str:
             max_tokens=1024,
         )
 
-        reply = response.choices[0].message.content or ""
-
-        # Some reasoning models (e.g. phi-4-mini-reasoning) put output
-        # in reasoning_content instead of content
-        if not reply.strip():
-            reasoning = getattr(response.choices[0].message, 'reasoning_content', '')
-            if reasoning:
-                # Extract the useful part — reasoning models often wrap
-                # the actual answer after their chain-of-thought
-                reply = reasoning.strip()
-
-        if not reply.strip():
-            return "The AI model returned an empty response. Try again or check your model."
+        # Only final message content is suitable for the copyable reply.
+        reply = response.choices[0].message.content if response.choices else None
+        if not reply or not reply.strip():
+            raise SuggestionError("The AI model returned an empty response. Try again or check your model.")
 
         log.info(f"AI response received: {len(reply)} chars")
         return reply
 
-    except RuntimeError as e:
-        # Config errors — show to user as-is
-        log.warning(f"AI config error: {e}")
-        return str(e)
-
+    except SuggestionError:
+        raise
     except Exception as e:
-        log.error(f"AI call failed: {e}", exc_info=True)
+        log.error("AI call failed (%s)", type(e).__name__)
         error_str = str(e)
         # Provide user-friendly messages for common errors
         if "401" in error_str or "authentication" in error_str.lower():
-            return "Authentication failed. Check your API key in Settings."
+            raise SuggestionError("Authentication failed. Check your API key in Settings.") from e
         if "404" in error_str:
-            return "Model or deployment not found. Check your model/deployment name in Settings."
-        if "429" in error_str or "rate" in error_str.lower():
-            return "Rate limit exceeded. Wait a moment and try again."
-        return f"AI call failed: {error_str}"
+            raise SuggestionError("Model or deployment not found. Check your model/deployment name in Settings.") from e
+        if "429" in error_str or "rate limit" in error_str.lower():
+            raise SuggestionError("Rate limit exceeded. Wait a moment and try again.") from e
+        raise SuggestionError("AI call failed. Check your settings and try again.") from e
